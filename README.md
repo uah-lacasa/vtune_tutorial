@@ -1,123 +1,269 @@
 # VTune Profiling Tutorial: Matrix Multiplication Optimization
 
-This tutorial demonstrates how to use Intel VTune Profiler to analyze and optimize matrix multiplication algorithms, progressing from a naive implementation to blocked and parallel versions.
-
 ## Table of Contents
-1. [Prerequisites](#prerequisites)
-2. [Tutorial Overview](#tutorial-overview)
-3. [Building the Programs](#building-the-programs)
-4. [Understanding the Implementations](#understanding-the-implementations)
-5. [VTune Profiling Workflow](#vtune-profiling-workflow)
-6. [Analysis Types](#analysis-types)
-7. [Step-by-Step Tutorial](#step-by-step-tutorial)
-8. [Interpreting Results](#interpreting-results)
-9. [Advanced Topics](#advanced-topics)
+1. [Tutorial Overview](#1-tutorial-overview)
+2. [Prerequisites](#2-prerequisites)
+3. [Building the Programs](#3-building-the-programs)
+4. [Understanding the Implementations](#4-understanding-the-implementations)
+5. [VTune Profiling Workflow](#5-vtune-profiling-workflow)
+6. [Analysis Types](#6-analysis-types)
+7. [Step-by-Step Tutorial](#7-step-by-step-tutorial)
+8. [Interpreting Results](#8-interpreting-results)
+9. [Advanced Topics](#9-advanced-topics)
+10. [Quick Reference](#10-quick-reference)
+11. [Next Steps](#11-next-steps)
+12. [Additional Resources](#12-additional-resources)
 
-## Prerequisites
+## 1. Tutorial Overview
+
+### What is VTune?
+**Intel VTune Profiler** is a performance analysis tool developed by Intel. VTune runs alongside
+your program and collects profiling data while the CPU executes program instructions. Data is collected either by
+**sampling** (periodically interrupting the program using OS timers) or by reading the CPU's
+**hardware performance-monitoring counters (PMCs)**. The results are mapped back to your functions,
+source code lines, and assembly.
+
+The analyses used in this tutorial are:
+
+1. **Hotspots**: measures in which functions, loops, or source code lines the program spends most
+   of its execution time.
+2. **Memory Access**: measures how many clock cycles the CPU is stalled waiting on each level of the
+   memory hierarchy (L1, L2, L3, DRAM), along with LLC miss counts, average load latency, and
+   memory bandwidth.
+3. **Threading**: measures how evenly work is distributed across cores (load imbalance), how many
+   cores are used (CPU utilization), and how much time threads spend waiting, either blocked
+   (sleeping) or busy-waiting (spinning in a loop while consuming CPU time).
+4. **Microarchitecture Exploration**: primarily used to apply the
+   **Top-down Microarchitecture Analysis Method (TMAM)**, which breaks down the CPU's pipeline slots into four categories: Retiring, Bad Speculation,
+   Front-End Bound, and Back-End Bound. It is used to find the cause of the pipeline stalls.
+   Reference: A. Yasin, ISPASS 2014, [doi:10.1109/ISPASS.2014.6844459](https://doi.org/10.1109/ISPASS.2014.6844459).
+
+VTune is built for and optimized for Intel processors. Hardware event-based analyses (Memory
+Access, Microarchitecture Exploration) require a supported Intel CPU (4th-generation Core / Xeon v3
+or newer). Other processors are not officially supported.
+
+VTune is free to use and is part of the Intel oneAPI toolkit, but it can also be downloaded and
+used as a standalone package. It is available for both Windows and Linux. Linux is the more
+commonly used platform for computer architecture and performance evaluation research, because it
+offers a wide range of advanced tools and full control over the experimental environment (CPU
+frequency, energy measurements, perf, Pin). For that reason, this tutorial focuses on using
+VTune on Linux.
+
+### What We Will Do
+In this tutorial we profile three implementations of matrix multiplication, each one
+fixing a bottleneck that VTune reveals in the previous one:
+
+1. **Naive Implementation** (`src/matrix_naive.c`)
+   - Simple triple-nested loop: O(n³).
+   - Poor cache locality.
+   - Baseline for comparison.
+
+2. **Blocked Implementation** (`src/matrix_blocked.c`)
+   - Cache-aware blocking/tiling.
+   - Improved memory access patterns.
+   - Better cache utilization.
+
+3. **Parallel Blocked Implementation** (`src/matrix_parallel.c`)
+   - OpenMP parallelization.
+   - Multi-threaded execution.
+   - Combined blocking + parallelism.
+
+For each version we build it, profile it with VTune, interpret the results, and compare it
+against the previous version.
+
+### Learning Objectives
+After this tutorial, you should be able to:
+
+1. Explain what VTune is, why it is useful, and what profiling analysis you can perform.
+2. Install VTune, setup your environmental variables and run VTune alongside your program.
+3. Use different type of profiling analysis.
+4. Identify performance bottlenecks from your measurements.
+5. Understand cache behavior and memory access patterns.
+6. Analyze thread parallelism and load balancing.
+7. Compare performance metrics across different matrix multiplication implementations.
+
+## 2. Prerequisites
 
 ### Required Software
-- **Intel VTune Profiler** (part of Intel oneAPI Toolkit or standalone)
-- **C Compiler** with C17 support
-- **OpenMP** support for parallel implementation
-- Linux operating system
+- Linux operating system. This tutorial was tested on Ubuntu 26.04.1 and kernel 7.0.0-48-generic.
+- **Git**, to clone this repository.
+- **C Compiler** with C17 support and **Make** (`gcc` and `make` from `build-essential`).
+- **OpenMP** support for the parallel implementation (included with `gcc`).
+- **Intel VTune Profiler** (part of Intel oneAPI Toolkit or standalone).
+
+**Tested environment:** Ubuntu 26.04.1, kernel 7.0.0-48-generic, GCC (`build-essential`),
+Intel oneAPI Toolkit 2026.2.0.667, Intel VTune Profiler 2026.6.0 (build 633341),
+Dell XPS 8950 (Intel Alder Lake).
+
+### Installing Git and Build Tools
+```bash
+sudo apt update
+sudo apt install -y git build-essential
+
+# Verify
+git --version
+gcc --version
+make --version
+```
+
+### Cloning the Tutorial Repository
+Clone the repository into your home directory:
+```bash
+cd ~
+git clone https://github.com/triplethreadinggh/vtune_tutorial.git
+cd ~/vtune_tutorial
+```
 
 ### Installing VTune
 
 **Option 1: Intel oneAPI Toolkit (Recommended)**
-```bash
-# Download from: https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit-download.html
-# Make sure Linux is selected for the Operating System. Look at the Installation from the Command Line.
-# It should have a command similar to this, with the latest oneAPI Toolkit version:
-wget https://registrationcenter-download.intel.com/akdlm/IRC_NAS/33cb2a22-ddf1-4aa9-8d68-1f5a118acaf2/intel-oneapi-toolkit-2026.1.0.192_offline.sh
 
-# Install it. Default location is /opt
-sudo sh ./intel-oneapi-toolkit-2026.1.0.192_offline.sh -a --silent --cli --eula accept
+1. Go to the [Intel oneAPI Toolkit download page](https://www.intel.com/content/www/us/en/developer/tools/oneapi/base-toolkit-download.html).
+   Select **Linux** as the operating system and **Offline Installer**, then copy the `wget` URL
+   from the [Installation from the Command Line](https://www.intel.com/content/www/us/en/developer/tools/oneapi/oneapi-toolkit-download.html?packages=oneapi-toolkit&oneapi-toolkit-os=linux&oneapi-lin=offline#collapseCollapsible1783083005765)
+   section. The URL and version change with every release. The commands below use the version
+   this tutorial was tested with.
 
-# After installation, source the environment:
-source /opt/intel/oneapi/setvars.sh
-```
+2. Download the installer (~2.2 GB) into `~/Downloads`:
+   ```bash
+   cd ~/Downloads
+   wget https://registrationcenter-download.intel.com/akdlm/IRC_NAS/902d3dfc-ece4-4282-9a4a-48020ca454e6/intel-oneapi-toolkit-2026.2.0.667_offline.sh
+   ```
+
+3. Run the installation. The default directory is `/opt/intel/oneapi`:
+   ```bash
+   sudo sh ./intel-oneapi-toolkit-2026.2.0.667_offline.sh -a --silent --cli --eula accept
+   ```
+   After a successful install, the `.sh` file can be deleted.
+
+4. Load the oneAPI environment into the current terminal session:
+   ```bash
+   source /opt/intel/oneapi/setvars.sh
+   ```
+
+5. Verify the installation:
+   ```bash
+   vtune --version
+   ```
 
 **Option 2: Standalone VTune**
-```bash
-# Download from Intel website and install
-# Source the environment:
-source <vtune-install-dir>/env/vars.sh
-```
+
+Installs only VTune (smaller download than the full oneAPI Toolkit).
+
+1. Go to the [Intel VTune Profiler download page](https://www.intel.com/content/www/us/en/developer/tools/oneapi/vtune-profiler-download.html?operatingsystem=linux&linux-install-type=offline)
+   and copy the `wget` URL from the **Command Line Download** section. The commands below use the
+   version this tutorial was tested with.
+
+2. Download the installer into `~/Downloads`:
+   ```bash
+   cd ~/Downloads
+   wget https://registrationcenter-download.intel.com/akdlm/IRC_NAS/378a1602-42a5-46eb-8a8b-8de2e183a3b1/intel-vtune-2026.6.0.144_offline.sh
+   ```
+
+3. Run the installation. The default directory is `/opt/intel/oneapi`:
+   ```bash
+   sudo sh ./intel-vtune-2026.6.0.144_offline.sh
+   ```
+
+4. Load the VTune environment into the current terminal session:
+   ```bash
+   source /opt/intel/oneapi/vtune/latest/env/vars.sh
+   ```
+
+5. Verify the installation:
+   ```bash
+   vtune --version
+   ```
 
 **Automatic Intel oneAPI Environment Setup**
-```bash
-# Initialize Intel oneAPI environment whenever you open a new terminal
-vi ~/.bashrci
 
-# Paste the following code at the end of the file
+`setvars.sh` only applies to the current terminal session. To load it automatically in every new
+interactive terminal session, add it to `~/.bashrc`:
+```bash
+vi ~/.bashrc
+```
+Paste the following at the end of the file:
+```bash
+# Intel oneAPI environment
 if [[ $- == *i* ]]; then
-    source /opt/intel/oneapi/setvars.sh
+    source /opt/intel/oneapi/setvars.sh > /dev/null
 fi
 ```
-
-**Verify Installation:**
-```bash
-vtune --version
-```
+Save, then open a new terminal for the change to take effect.
 
 ### System Configuration for VTune
 
-**1. Enabling process tracing with ptrace:**
+**1. Enable process tracing with ptrace**
+
+Allows VTune to attach to running processes.
 ```bash
-#Check current ptrace setting
+# Check the current value
 sysctl kernel.yama.ptrace_scope
 
-#If the output is 1 or 2, allow VTune to attach temporarily
+# If the output is 1 or 2, set it to 0 (until reboot)
 sudo sysctl -w kernel.yama.ptrace_scope=0
+
+# Optional: make it permanent
+echo 'kernel.yama.ptrace_scope=0' | sudo tee -a /etc/sysctl.d/99-sysctl.conf
 ```
 
-**2. Set file descriptor limit:**
+**2. Raise the file descriptor limit**
+
+VTune opens many file descriptors (one per counter per CPU) during collection.
 ```bash
-#Raise the maximum number of file descriptors for counters
+# Check the current value
+ulimit -n
+# 1024
+
+# If the output is lower than 65536, raise it (current terminal only)
 ulimit -n 65536
 
-#If you want to make it permanent (requires reboot)
-sudo vi /etc/systemd/user.conf
-
-#Uncomment or add to the file
-DefaultLimitNOFILE=65536
+# Optional: make it permanent for all user sessions (requires logout/login or reboot)
+echo 'DefaultLimitNOFILE=65536' | sudo tee -a /etc/systemd/user.conf
 ```
 
 **3. Enable kernel symbol access**
+
+Allows VTune to show kernel function names in profiles.
 ```bash
-#Allows VTune to see kernel function names in profiles
+# Check the current value
+sysctl kernel.kptr_restrict
+# kernel.kptr_restrict = 1
+
+# If the output is 1 or 2, set it to 0 (until reboot)
 sudo sysctl -w kernel.kptr_restrict=0
 
-#If you want to make it permanent (requires reboot)
-vi /etc/sysctl.d/99-sysctl.conf
-
-#Add at the end of the file
-kernel.kptr_restrict=0
+# Optional: make it permanent
+echo 'kernel.kptr_restrict=0' | sudo tee -a /etc/sysctl.d/99-sysctl.conf
 ```
 
 **4. Enable performance event collection**
+
+Allows VTune access to hardware performance counters without requiring root privileges.
 ```bash
-#Allows VTune access to hardware performance counters without requiring root privileges
+# Check the current value
+sysctl kernel.perf_event_paranoid
+
+# If the output is higher than -1, set it to -1 (until reboot)
 sudo sysctl -w kernel.perf_event_paranoid=-1
 
-#If you want to make it permanent (requires reboot)
-vi /etc/sysctl.d/99-sysctl.conf
-
-#Add at the end of the file, or set to -1 if already exists
-kernel.perf_event_paranoid=-1
+# Optional: make it permanent
+echo 'kernel.perf_event_paranoid=-1' | sudo tee -a /etc/sysctl.d/99-sysctl.conf
 ```
+
 **5. Disable watchdog timer**
+
+Modern CPUs have only a few hardware performance-monitoring counters (PMCs) per core, often 4 to 8,
+and VTune needs as many as possible. The NMI watchdog timer usually claims one of them.
 ```bash
-# Modern CPUs have only a few hardware performance-monioring counters (PMCs) per core.
-# There is often 4 to 8 of them and we will need as many as possible for our VTune measurements.
-# That is why we need to disable the watchdog timer which usually claims one of these counters.
+# Check the current value
+sysctl kernel.nmi_watchdog
+
+# If the output is 1, set it to 0 (until reboot)
 sudo sysctl -w kernel.nmi_watchdog=0
 
-# If you want to make it permanent (requires reboot)
-vi /etc/sysctl.d/99-sysctl.conf
-
-# Add at the end of the file:
-kernel.nmi_watchdog=0
+# Optional: make it permanent
+echo 'kernel.nmi_watchdog=0' | sudo tee -a /etc/sysctl.d/99-sysctl.conf
 ```
 
 **Verify configuration:**
@@ -165,34 +311,7 @@ vtune-self-checker.sh
 ```
 
 
-## Tutorial Overview
-
-We'll analyze three implementations of matrix multiplication:
-
-1. **Naive Implementation** (`matrix_naive.cpp`)
-   - Simple triple-nested loop: O(n³)
-   - Poor cache locality
-   - Baseline for comparison
-
-
-2. **Blocked Implementation** (`matrix_blocked.cpp`)
-   - Cache-aware blocking/tiling
-   - Improved memory access patterns
-   - Better cache utilization
-
-3. **Parallel Blocked Implementation** (`matrix_parallel.cpp`)
-   - OpenMP parallelization
-   - Multi-threaded execution
-   - Combined blocking + parallelism
-
-### Learning Objectives
-- Learn VTune interface and workflow
-- Identify performance bottlenecks using different analysis types
-- Understand cache behavior and memory access patterns
-- Analyze thread parallelism and load balancing
-- Compare performance metrics across implementations
-
-## Building the Programs
+## 3. Building the Programs
 
 ### Quick Build
 ```bash
@@ -232,7 +351,7 @@ make test
 - `-std=c17`: Use C17 standard
 - `-fopenmp`: Enable OpenMP support
 
-## Understanding the Implementations
+## 4. Understanding the Implementations
 
 ### Naive Implementation
 
@@ -292,7 +411,7 @@ for ii = 0 to N-1 step BLOCK_SIZE:
 - ✅ Scalable performance
 - ⚠️ Requires thread management overhead
 
-## VTune Profiling Workflow
+## 5. VTune Profiling Workflow
 
 ### Basic Workflow
 
@@ -314,7 +433,7 @@ vtune -collect <analysis-type> \
       -- <your-application> [app-args]
 ```
 
-## Analysis Types
+## 6. Analysis Types
 
 ### 1. Hotspots Analysis
 **Purpose:** Identify CPU-intensive functions and code regions
@@ -391,7 +510,7 @@ vtune -collect threading -result-dir results/threading -- ./build/matrix_paralle
 vtune -collect uarch-exploration -result-dir results/uarch -- ./build/matrix_blocked 1024 64
 ```
 
-## Step-by-Step Tutorial
+## 7. Step-by-Step Tutorial
 
 ### Part 1: Profile Naive Implementation
 
@@ -533,7 +652,7 @@ Use the automated script:
 
 This will generate all profiles for easy comparison.
 
-## Interpreting Results
+## 8. Interpreting Results
 
 ### VTune GUI Overview
 
@@ -557,7 +676,7 @@ When you open VTune GUI (`vtune-gui results/your_result`), you'll see:
    - Who calls this function
    - What this function calls
 
-## Advanced Topics
+## 9. Advanced Topics
 
 ### 1. Comparing Multiple Results
 
@@ -632,7 +751,7 @@ for OPT in O0 O2 O3; do
 done
 ```
 
-## Quick Reference
+## 10. Quick Reference
 
 ### Common Commands
 
@@ -650,7 +769,7 @@ vtune-gui results/
 vtune -report summary -result-dir results/naive_hotspots
 ```
 
-## Next Steps
+## 11. Next Steps
 
 1. **Experiment**: Try different matrix sizes and block sizes
 2. **Optimize**: Use insights from VTune to improve code
@@ -658,10 +777,9 @@ vtune -report summary -result-dir results/naive_hotspots
 4. **Learn**: Study VTune documentation for advanced features
 5. **Apply**: Use these techniques on your own applications
 
-## Additional Resources
+## 12. Additional Resources
 
 - [Intel 64 and IA-32 Architectures Software Developer's Manual Combined Volumes](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html)
 - [Intel VTune Profiler Documentation](https://www.intel.com/content/www/us/en/develop/documentation/vtune-help/top.html)
 - [VTune Cookbook](https://www.intel.com/content/www/us/en/develop/documentation/vtune-cookbook/top.html)
 - [Performance Analysis Guide for Intel Core Processors](https://www.intel.com/content/www/us/en/develop/documentation/vtune-help/top/analyze-performance.html)
-
