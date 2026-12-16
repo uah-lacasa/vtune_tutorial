@@ -315,7 +315,7 @@ vtune-self-checker.sh
 
 ### Quick Build
 ```bash
-cd vtune-tutorial
+cd ~/vtune_tutorial
 make all
 ```
 
@@ -345,11 +345,12 @@ make test
 ```
 
 ### Compilation Flags Explained
-- `-O3`: Enable aggressive optimization
-- `-g`: Include debug symbols so vTune can map assembly back to C code
-- `-fno-omit-frame-pointer`: Keep the frame pointer register so VTune can reliably reconstruct call stack
-- `-std=c17`: Use C17 standard
-- `-fopenmp`: Enable OpenMP support
+- `-O3`: Enable aggressive optimization.
+- `-g`: Include debug symbols so vTune can map assembly back to C code.
+- `-fno-omit-frame-pointer`: Keep the frame pointer register so VTune can reliably reconstruct call stack.
+- `-std=c17`: Use C17 standard.
+- `-fopenmp`: Enable OpenMP support (GCC). Links GCC's OpenMP runtime (`libgomp`).
+- `-qopenmp`: Enable OpenMP support (Intel `icx`). Links Intel's OpenMP runtime (`libiomp5`).
 
 ## 4. Understanding the Implementations
 
@@ -364,10 +365,10 @@ for i = 0 to N-1:
 ```
 
 **Performance Characteristics:**
-- ❌ Poor cache locality (accesses B column-wise)
-- ❌ High cache miss rate
-- ❌ Memory bandwidth bottleneck
-- ✅ Simple to understand
+- ❌ Poor cache locality (accesses B column-wise).
+- ❌ High cache miss rate.
+- ❌ Memory latency bottleneck.
+- ✅ Simple to understand.
 
 ### Blocked Implementation
 
@@ -376,17 +377,17 @@ for i = 0 to N-1:
 for ii = 0 to N-1 step BLOCK_SIZE:
     for jj = 0 to N-1 step BLOCK_SIZE:
         for kk = 0 to N-1 step BLOCK_SIZE:
-            for i = ii to min(ii+BLOCK_SIZE, N-1):
-                for j = jj to min(jj+BLOCK_SIZE, N-1):
-                    for k = kk to min(kk+BLOCK_SIZE, N-1):
+            for i = ii to min(ii+BLOCK_SIZE, N)-1:
+                for j = jj to min(jj+BLOCK_SIZE, N)-1:
+                    for k = kk to min(kk+BLOCK_SIZE, N)-1:
                         C[i][j] += A[i][k] * B[k][j]
 ```
 
 **Performance Characteristics:**
-- ✅ Better cache locality (processes small blocks that fit in cache)
-- ✅ Reduced cache misses
-- ✅ More efficient memory access
-- ⚠️ Optimal block size depends on cache size
+- ✅ Better cache locality (processes small blocks that fit in L2 cache).
+- ✅ Reduced cache misses.
+- ✅ Each cache line of B is reused before it is evicted.
+- ⚠️ Optimal block size depends on cache size.
 
 ### Parallel Blocked Implementation
 
@@ -399,9 +400,9 @@ for ii = 0 to N-1 step BLOCK_SIZE:
 for ii = 0 to N-1 step BLOCK_SIZE:
     for jj = 0 to N-1 step BLOCK_SIZE:
         for kk = 0 to N-1 step BLOCK_SIZE:
-            for i = ii to min(ii+BLOCK_SIZE, N-1):
-                for j = jj to min(jj+BLOCK_SIZE, N-1):
-                    for k = kk to min(kk+BLOCK_SIZE, N-1):
+            for i = ii to min(ii+BLOCK_SIZE, N)-1:
+                for j = jj to min(jj+BLOCK_SIZE, N)-1:
+                    for k = kk to min(kk+BLOCK_SIZE, N)-1:
                         C[i][j] += A[i][k] * B[k][j]
 ```
 

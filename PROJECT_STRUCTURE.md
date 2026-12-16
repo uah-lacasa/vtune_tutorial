@@ -3,7 +3,7 @@
 ## Directory Layout
 
 ```
-vtune-tutorial/
+vtune_tutorial/
 │
 ├── README.md                      # Complete tutorial (30+ pages)
 ├── TROUBLESHOOTING.md             # Common issues encountered

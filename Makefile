@@ -2,7 +2,7 @@ CC = gcc
 ICX = icx
 
 CC_FLAGS = -O3 -g -fno-omit-frame-pointer -std=c17
-ICX_FLAGS = -O3 -g -fno-omit-frame-pointer
+ICX_FLAGS = -O3 -g -fno-omit-frame-pointer -std=c17
 
 CC_OMPFLAGS = -fopenmp
 ICX_OMPFLAGS = -qopenmp
@@ -60,7 +60,8 @@ test: all
 	@echo ""
 	@echo "=== Testing Parallel Implementation ==="
 	@$(BUILD_DIR)/matrix_parallel 512 64 4
-			
+		
+	@echo ""	
 	@echo "=== Testing ICX Naive Implementation ==="
 	@$(BUILD_DIR)/matrix_naive_icx 512
 	@echo ""
